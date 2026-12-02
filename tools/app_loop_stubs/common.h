@@ -76,7 +76,7 @@ bool app_settings_reader_power_turn(void);
 typedef enum { APP_READER_KEY_NONE, APP_READER_KEY_FRONTLIGHT } app_reader_key_action_t;
 app_reader_key_action_t app_settings_reader_up_action(void);
 esp_err_t board_read_up_key(bool* pressed);
-typedef enum { APP_SHUTDOWN_FULL, APP_SHUTDOWN_STAGED, APP_SHUTDOWN_LIGHT } app_shutdown_style_t;
+typedef enum { APP_SHUTDOWN_FULL, APP_SHUTDOWN_STAGED, APP_SHUTDOWN_LIGHT, APP_SHUTDOWN_LIGHT_10, APP_SHUTDOWN_LIGHT_30, APP_SHUTDOWN_LIGHT_60, APP_SHUTDOWN_HOST_DEEP } app_shutdown_style_t;
 app_shutdown_style_t app_settings_shutdown_style(void);
 bool ttf_font_path_is_builtin(const char*);
 bool ttf_font_ready(void);

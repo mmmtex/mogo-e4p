@@ -36,6 +36,7 @@ typedef int app_sleep_mode_t;
 #define APP_SLEEP_LIGHT 0
 #define APP_SLEEP_DEEP 1
 #define APP_SLEEP_OFF 2
+#define APP_SLEEP_HOST_DEEP 3
 #define CST836U_MODE_NORMAL 0
 #define CST836U_MODE_DEEPSLEEP 3
 #define HOST_EN_DROP_WAIT_MS 5000
@@ -120,6 +121,7 @@ static int device_power_report_sleep(void) {
     return soft_supported ? pmu_result() : ESP_ERR_NOT_SUPPORTED;
 }
 static void vTaskDelay(int ms) { waits += ms; }
+static esp_err_t app_host_deep_sleep_enter(void) { return ESP_ERR_NOT_SUPPORTED; }
 '''
 unit += defines + '\n'
 for name in ('ioe_write', 'p0_value', 'p0_write', 'p1_write', 'board_ioe_sleep', 'board_ioe_wake'):
@@ -363,7 +365,7 @@ typedef struct {int x0,y0;} ui_gesture_event_t;
 #define APP_REDRAW_PAGE 1
 static int s_page=SETTINGS_POWER_SLEEP;
 static unsigned cards,circles,changes,texts,buttons,selected_buttons;
-static EpdRect boxes[3],button_boxes[3];
+static EpdRect boxes[4],button_boxes[3];
 '''
 ui_unit += style_enum + r'''
 static app_shutdown_style_t s_shutdown_style;
@@ -380,18 +382,18 @@ static bool ui_rect_hit(EpdRect box,int x,int y){return x>=box.x&&x<box.x+box.wi
 static void back_header(uint8_t *fb,const char *title){(void)fb;assert(!strcmp(title,"待机方式"));}
 static void section(uint8_t *fb,int y,const char *title){(void)fb;(void)y;(void)title;}
 static void settings_card(uint8_t *fb,EpdRect box,int radius,int gray,int border){
-    (void)fb;(void)radius;(void)border;assert(cards<3);boxes[cards]=box;
+    (void)fb;(void)radius;(void)border;assert(cards<4);boxes[cards]=box;
     bool timed=chosen>=APP_SHUTDOWN_LIGHT_10;
-    bool active=cards==2?timed:chosen==(app_shutdown_style_t)(cards+1);
-    assert(box.x==36&&box.width==612&&box.y==300+(int)cards*154);
+    bool active=cards==2?timed:(cards==3?chosen==APP_SHUTDOWN_HOST_DEEP:chosen==(app_shutdown_style_t)(cards+1));
+    assert(box.x==36&&box.width==612&&box.y==(cards==3?848:300+(int)cards*154));
     assert(box.height==(cards==2&&timed?222:132)&&box.y+box.height<1112);
     assert(gray==(active?0xd0:UI_GRAY_WHITE));++cards;
 }
 static void ui_text(uint8_t *fb,int x,int y,int px,const char *text,int align,bool inv){
     (void)fb;(void)x;(void)y;(void)align;(void)inv;assert(text&&text[0]);++texts;
-    if(px==29){const char *labels[]={"彻底关机","仅浅睡","浅睡后关机"};assert(!strcmp(text,labels[cards-1]));}
+    if(px==29){const char *labels[]={"彻底关机","仅浅睡","浅睡后关机","主机深睡"};assert(!strcmp(text,labels[cards-1]));}
 }
-static void epd_fill_circle(int x,int y,int r,int color,uint8_t *fb){(void)x;(void)r;(void)color;(void)fb;assert(y==300+(chosen>=APP_SHUTDOWN_LIGHT_10?2:(int)chosen-1)*154+66);++circles;}
+static void epd_fill_circle(int x,int y,int r,int color,uint8_t *fb){(void)x;(void)r;(void)color;(void)fb;assert(y==(chosen==APP_SHUTDOWN_HOST_DEEP?848:300+(chosen>=APP_SHUTDOWN_LIGHT_10?2:(int)chosen-1)*154)+66);++circles;}
 static void ui_draw_button(uint8_t *fb,EpdRect box,const char *label,bool active){
     (void)fb;assert(chosen>=APP_SHUTDOWN_LIGHT_10&&buttons<3);
     const char *labels[]={"10 分钟","30 分钟","60 分钟"};
@@ -412,13 +414,13 @@ int main(void){
     for(unsigned style=1;style<=5;++style){
         chosen=(app_shutdown_style_t)style;cards=circles=texts=buttons=selected_buttons=0;draw_standby(NULL);
         assert(lock_light_only()==(style>=APP_SHUTDOWN_LIGHT));
-        assert(cards==3&&circles==1&&texts==6);
+        assert(cards==4&&circles==1&&texts==8);
         assert(buttons==(style>=3?3u:0u)&&selected_buttons==(style>=3?1u:0u));
-        for(unsigned i=0;i<3;++i){
+        for(unsigned i=0;i<4;++i){
             chosen=(app_shutdown_style_t)style;
             EpdRect b=boxes[i];ui_gesture_event_t e={b.x,b.y};changes=0;
             assert(hit_standby(&e)==APP_REDRAW_PAGE);
-            assert(chosen==(app_shutdown_style_t)(i<2?i+1:style>=3?style:APP_SHUTDOWN_LIGHT_10));
+            assert(chosen==(app_shutdown_style_t)(i<2?i+1:i==3?APP_SHUTDOWN_HOST_DEEP:style>=3?style:APP_SHUTDOWN_LIGHT_10));
             assert(changes==(i==2&&style>=3?0u:1u));
             chosen=(app_shutdown_style_t)style;
             e=(ui_gesture_event_t){b.x+b.width-1,b.y+b.height-1};assert(hit_standby(&e)==APP_REDRAW_PAGE);

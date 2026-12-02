@@ -1861,7 +1861,21 @@ static esp_err_t stop_locked(void) {
     return ESP_OK;
 }
 
+// 深睡唤醒是冷启动：重连目标只在 RAM 里，栈起来时从 NVS 读回，解锁后自动连回。
+// A deep-sleep wake is a cold boot: the reconnect target lives only in RAM, so restore it from
+// NVS when the stack starts and the turner reconnects after unlock.
+static void target_restore(void) {
+    if (s_reconnect_addr[0]) return;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_BLE_STATE, NVS_READONLY, &h) != ESP_OK) return;
+    size_t len = sizeof(s_reconnect_addr);
+    if (nvs_get_str(h, "reconnect", s_reconnect_addr, &len) != ESP_OK) s_reconnect_addr[0] = 0;
+    s_reconnect_at = 0;
+    nvs_close(h);
+}
+
 esp_err_t ble_pt_start(void) {
+    target_restore();
     if (!lifecycle_take(2000)) return ESP_ERR_TIMEOUT;
     const esp_err_t error = start_locked();
     lifecycle_give();
@@ -1889,6 +1903,14 @@ esp_err_t ble_pt_stop_for_sleep(uint32_t timeout_ms) {
         s_reconnect_at = 0;  // 起栈后立刻重连 / reconnect as soon as the stack is up
     }
     return error;
+}
+void ble_pt_target_persist(void) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_BLE_STATE, NVS_READWRITE, &h) != ESP_OK) return;
+    if (s_reconnect_addr[0]) nvs_set_str(h, "reconnect", s_reconnect_addr);
+    else nvs_erase_key(h, "reconnect");
+    nvs_commit(h);
+    nvs_close(h);
 }
 esp_err_t ble_pt_network_acquire(void) {
     atomic_fetch_add(&s_network_users, 1);

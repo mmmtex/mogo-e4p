@@ -54,6 +54,23 @@ bool app_lifecycle_prepare_poweroff(void) {
     return true;
 }
 
+bool app_lifecycle_prepare_host_deep(void) {
+    app_weather_cancel_join();
+    pico_ota_auto_cancel();
+    app_time_service_cancel();
+    if (pico_online_busy() || !storage_jobs_quiesce(2000) || !wifi_transfer_pause_for_sleep()) return false;
+    if (!cellular_service_pause_for_sleep()) {
+        wifi_transfer_resume_after_sleep();
+        return false;
+    }
+    // 深睡唤醒是冷启动：用 stop_for_sleep 保留重连目标，再把目标写进 NVS，解锁后自动连回。
+    // A deep-sleep wake is a cold boot: keep the reconnect target with stop_for_sleep, then
+    // persist it to NVS so the turner reconnects after unlock.
+    (void)ble_pt_stop_for_sleep(2000);
+    ble_pt_target_persist();
+    return true;
+}
+
 app_lifecycle_light_t app_lifecycle_prepare_light(void) {
     if (!storage_jobs_quiesce(2000)) return (app_lifecycle_light_t){0};
     if (!wifi_transfer_pause_for_sleep()) return (app_lifecycle_light_t){0};

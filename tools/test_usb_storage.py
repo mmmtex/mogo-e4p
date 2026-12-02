@@ -27,6 +27,8 @@ typedef int esp_err_t;
 #define ESP_LOGI(tag, ...) ((void)(tag))
 #define pdMS_TO_TICKS(ms) (ms)
 void vTaskDelay(int ms);
+static inline void app_power_policy_usb_begin(void) {}
+static inline void app_power_policy_usb_end(void) {}
 const char *esp_err_to_name(int err);
 typedef struct {int slot,max_freq_khz;} sdmmc_host_t;
 typedef struct {int width,clk,cmd,d0,d1,d2,d3,cd,wp,flags;} sdmmc_slot_config_t;
@@ -164,7 +166,7 @@ with tempfile.TemporaryDirectory() as d:
     (p/'usb_stub.h').write_text(STUB)
     for name in ('esp_err.h','driver/sdmmc_host.h','esp_log.h','driver/gpio.h',
                  'freertos/FreeRTOS.h','freertos/task.h','board_sd.h','sdmmc_cmd.h',
-                 'tinyusb.h','tinyusb_default_config.h','tinyusb_msc.h','ttf_font.h',
+                 'tinyusb.h','tinyusb_default_config.h','tinyusb_msc.h','ttf_font.h','power_policy.h',
                  'ui_avatar.h','book_cover_jobs.h','book_lock_collage.h'):
         header=p/name;header.parent.mkdir(parents=True,exist_ok=True);header.write_text('#include "usb_stub.h"\n')
     (p/'test.c').write_text(UNIT)

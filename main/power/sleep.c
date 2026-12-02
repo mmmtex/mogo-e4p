@@ -125,6 +125,9 @@ static bool s_lock_feedback_visible;
 #define APP_LOCK_BLE_RETRY_US (10LL * 1000 * 1000)
 // PMU 确认后仍未掉 EN 时恢复调用方，禁止无限等待。/ Restore the caller if EN stays high after acknowledgement instead of waiting forever.
 #define HOST_EN_DROP_WAIT_MS 5000
+// 深睡前确认 INT# 为高的轮询上限：50 × 20ms = 1 秒，超时退回浅睡而不是进一个立刻会醒的深睡。
+// Upper bound for polling INT# high before deep sleep: 50 × 20 ms = 1 s; on timeout fall back to light sleep instead of a deep sleep that wakes at once.
+#define APP_LOCK_DEEP_INT_SETTLE_POLLS 50
 
 void app_lock_feedback(EpdiyHighlevelState *hl) {
     s_lock_feedback_visible = false;
@@ -692,7 +695,73 @@ app_wake_source_t app_lock_sleep_wait(EpdiyHighlevelState *hl, sc7a20h_handle_t 
     return light_sleep_wait_until(acc, 0, hl);
 }
 
+// 主机真深睡：RTC 域保持供电，EXT1 盯 IOE 扩展器中断（GPIO2 低有效），短按电源键经 PMU
+// 拉低 INT# 即重启回检查点。成功不返回；EXT1 配不起来就返回错误，由调用方退回无期限锁屏浅睡，
+// 绝不进一个永远不会醒的深睡。
+// Host deep sleep: the RTC domain stays powered and EXT1 watches the expander interrupt (GPIO2, active low);
+// a short power-key press pulls INT# low through the PMU and reboots to the checkpoint. Does not return on
+// success; when EXT1 cannot be armed it returns an error so the caller keeps the untimed locked light sleep
+// instead of entering a deep sleep that can never wake.
+esp_err_t app_host_deep_sleep_enter(void) {
+    if (!app_lifecycle_prepare_host_deep()) return ESP_ERR_INVALID_STATE;
+    const bool key_sampling = device_power_key_sampler_enable(false);
+    (void)app_sync_time_to_pmu();
+    device_power_batt_log_event(DEVICE_POWER_BATT_LOG_OFF);
+    (void)device_power_batt_log_flush(250);
+    // host_off=false：CW_INT 保持输入，按键才能经 PMU 拉低 INT# 唤醒；触摸/加速度计进最低功耗。
+    // host_off=false: keep CW_INT as an input so a key press can pull INT# low through the PMU; park touch/accelerometer.
+    periph_suspend(false);
+    // INT# 内部上拉并清锁存，然后确认它已经是高：按键还按着、或 9555 的 INT# 还没松开时进睡，
+    // EXT1 低电平条件一进门就成立 → 立刻醒 → 冷启动 → 再进睡，会变成反复重启。
+    // Pull INT# up, clear the latch and confirm it is high first: entering sleep while the key is
+    // still held or the latch has not released satisfies EXT1 on entry, so the host wakes,
+    // cold-boots, sleeps and reboots again in a loop.
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << BOARD_IOE_INT_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+    bool int_high = false;
+    for (unsigned i = 0; i < APP_LOCK_DEEP_INT_SETTLE_POLLS; ++i) {
+        board_clear_ioe_int();
+        (void)device_power_poll();
+        const bool held = device_power_get() && (device_power_get()->key_state & 0x01);
+        int_high = !held && gpio_get_level((gpio_num_t)BOARD_IOE_INT_GPIO) != 0;
+        if (int_high) break;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (!int_high) {
+        ESP_LOGW(TAG, "INT# still low before deep sleep; staying in light sleep");
+        periph_resume();
+        cellular_service_resume_after_sleep();
+        wifi_transfer_resume_after_sleep();
+        (void)device_power_key_sampler_enable(key_sampling);
+        return ESP_ERR_TIMEOUT;
+    }
+    // EXT1 低电平唤醒：短按电源键经 PMU 拉低 INT# 即唤醒。
+    // EXT1 low-level wake: a short power-key press pulls INT# low through the PMU.
+    esp_err_t wake = esp_sleep_enable_ext1_wakeup(1ULL << BOARD_IOE_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
+    if (wake != ESP_OK) {
+        ESP_LOGE(TAG, "EXT1 wake on GPIO%d unavailable: %s; staying in light sleep",
+                 (int)BOARD_IOE_INT_GPIO, esp_err_to_name(wake));
+        periph_resume();
+        cellular_service_resume_after_sleep();
+        wifi_transfer_resume_after_sleep();
+        (void)device_power_key_sampler_enable(key_sampling);
+        return wake;
+    }
+    // 唤醒后是完整冷启动：启动检查点恢复锁屏与阅读位置，密码由启动验证把关。
+    // Wake is a full cold boot: the startup checkpoint restores the lock face and reading position, PIN-gated on boot.
+    ESP_LOGI(TAG, "host deep sleep: EXT1 on GPIO%d, short power key reboots", (int)BOARD_IOE_INT_GPIO);
+    esp_deep_sleep_start();
+    return ESP_OK;
+}
+
 esp_err_t app_enter_host_sleep(app_sleep_mode_t mode) {
+    if (mode == APP_SLEEP_HOST_DEEP) return app_host_deep_sleep_enter();
     if (mode != APP_SLEEP_OFF && mode != APP_SLEEP_DEEP) return ESP_ERR_INVALID_ARG;
     // 产品页用 on_before_lock 保存并收齐后台；保留阅读内存以便交接失败仍可回到原页。
     // Product pages checkpoint/join in on_before_lock; retain reader state so a failed handoff can resume the same page.
@@ -880,7 +949,11 @@ void enter_lock_and_sleep(
     epd_poweroff();
     if (!light_only) {
         if (lock_screen_save(framebuffer)) (void)pico_boot_mark_frame_cached();
-        esp_err_t handoff = app_enter_host_sleep(APP_SLEEP_DEEP);
+        // 主机深睡走真深睡；彻底关机仍走原厂脉冲断电（长按开机）。
+        // Host deep sleep takes the real deep-sleep path; full off keeps the factory pulse power-off (long-press boot).
+        const app_sleep_mode_t mode = app_settings_shutdown_style() == APP_SHUTDOWN_HOST_DEEP
+            ? APP_SLEEP_HOST_DEEP : APP_SLEEP_DEEP;
+        esp_err_t handoff = app_enter_host_sleep(mode);
         if (handoff != ESP_OK) {
             // 断电彻底失败（脉冲打满/EN 未掉）：保持锁屏继续无期限浅睡，绝不自行解锁；有密码交回密码层。
             // Power-down exhausted (pulses spent / EN never dropped): stay locked in a deadline-free

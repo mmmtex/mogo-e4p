@@ -59,6 +59,9 @@ app_wake_source_t app_last_wake_source(void);
 /// 深睡在无 PMU EN 的板上自动升级为原厂式电源键脉冲断电，此后长按电源键约 1 秒开机。
 /// Park peripherals and sync before host sleep/off; success does not return, failure restores peripherals and returns an error with reader/PIN context intact. Deep sleep escalates to the factory-style power-key pulse power-off on boards without PMU EN; booting afterwards takes a one-second power-key hold.
 esp_err_t app_enter_host_sleep(app_sleep_mode_t mode);
+/// 主机真深睡：esp_deep_sleep_start()，EXT1 盯 IOE 中断；成功不返回，EXT1 配不起来返回错误。
+/// / Host deep sleep: esp_deep_sleep_start() with EXT1 on the IOE interrupt; does not return on success, returns an error when EXT1 cannot be armed.
+esp_err_t app_host_deep_sleep_enter(void);
 /// 将当前系统时间写入常供电 PMU RTC；主控断电后由 PMU 继续走时。
 /// Sync system time to the always-on PMU RTC so it keeps ticking while the host is off.
 esp_err_t app_sync_time_to_pmu(void);

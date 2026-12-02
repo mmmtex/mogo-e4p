@@ -26,6 +26,9 @@ typedef enum {
     APP_SLEEP_LIGHT = 0,
     APP_SLEEP_DEEP = 1,
     APP_SLEEP_OFF = 2,
+    /// 主机真深睡：esp_deep_sleep_start()，EXT1 盯 IOE 中断，短按电源键即重启。
+    /// Host deep sleep: esp_deep_sleep_start() with EXT1 watching the IOE interrupt; a short power-key press reboots.
+    APP_SLEEP_HOST_DEEP = 3,
 } app_sleep_mode_t;
 
 void app_settings_init(void);
@@ -51,6 +54,9 @@ typedef enum {
     APP_SHUTDOWN_LIGHT_10 = 3,
     APP_SHUTDOWN_LIGHT_30 = 4,
     APP_SHUTDOWN_LIGHT_60 = 5,
+    /// 主机真深睡：锁屏出图后 esp_deep_sleep_start()，EXT1 盯 IOE 中断，短按电源键即重启回检查点。
+    /// Host deep sleep: after the lock art, esp_deep_sleep_start() with EXT1 watching the expander interrupt; a short power-key press reboots to the checkpoint.
+    APP_SHUTDOWN_HOST_DEEP = 6,
 } app_shutdown_style_t;
 app_shutdown_style_t app_settings_shutdown_style(void);
 void app_settings_set_shutdown_style(app_shutdown_style_t style);

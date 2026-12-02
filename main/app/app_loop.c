@@ -44,6 +44,7 @@
 
 #include "../diagnostics/reader_perf.h"
 #include "app_loop.h"
+#include "cellular_service.h"
 #include "network_service.h"
 #if CONFIG_APP_LOCK_SLEEP_TRACE
 #include "../diagnostics/lock_sleep_trace.h"
@@ -419,7 +420,10 @@ static touch_frame_t s_last_frame;
 // 仅浅睡和定时档先浅睡；只有彻底关机档在锁屏出图后立即断电交接。
 // Light-only and timed styles start with light sleep; only immediate-off hands off right after the lock art.
 static bool lock_light_only(void) {
-    return app_settings_shutdown_style() >= APP_SHUTDOWN_LIGHT;
+    const app_shutdown_style_t style = app_settings_shutdown_style();
+    // 仅浅睡与定时档走浅睡等待；主机深睡和彻底关机一样，锁屏出图后立即交接。
+    // Light-only and timed styles wait in light sleep; host deep sleep hands off right after the lock art, like full off.
+    return style >= APP_SHUTDOWN_LIGHT && style != APP_SHUTDOWN_HOST_DEEP;
 }
 
 static void prepare_lock(app_ctx_t *ctx, const app_desc_t *current, bool feedback) {
@@ -582,6 +586,10 @@ void app_loop_run(const app_loop_config_t* config) {
     rp_boot_mark("frame");
     pico_boot_ready();
     ESP_LOGI(TAG, "UI ready on %s", current->title);
+    // 非关键服务推迟到首帧之后：模组能力探测与网络路由不影响首帧上屏。
+    // Defer non-critical services past the first frame: modem probing and network routing do not affect the first frame.
+    cellular_service_init();
+    network_service_init();
     // 上次崩溃的现场（异常类型与触发地址）：有的话打一遍，串口和屏幕各有一份。
     // The previous panic scene, when there was one: logged here, and shown on the home screen.
     crash_note_log();

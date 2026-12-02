@@ -439,7 +439,7 @@ void app_settings_init(void) {
     raw = 0;
     if (nvs_get_u8(h, NVS_KEY_SHUTDOWN_MODE, &raw) == ESP_OK)
         // 保留仅浅睡和定时档，旧值与未知值仍并入彻底关机。/ Keep light-only and timed styles; legacy/unknown values still merge into immediate off.
-        s_shutdown_style = raw >= APP_SHUTDOWN_LIGHT && raw <= APP_SHUTDOWN_LIGHT_60
+        s_shutdown_style = raw >= APP_SHUTDOWN_LIGHT && raw <= APP_SHUTDOWN_HOST_DEEP
             ? (app_shutdown_style_t)raw : APP_SHUTDOWN_STAGED;
     raw = 0;
     if (nvs_get_u8(h, NVS_KEY_HOME_FULL, &raw) == ESP_OK) s_home_full_refresh = raw == 1;
@@ -816,7 +816,7 @@ uint8_t app_settings_shutdown_minutes(void) {
     }
 }
 void app_settings_set_shutdown_style(app_shutdown_style_t style) {
-    if (style < APP_SHUTDOWN_STAGED || style > APP_SHUTDOWN_LIGHT_60) style = APP_SHUTDOWN_STAGED;
+    if (style < APP_SHUTDOWN_STAGED || style > APP_SHUTDOWN_HOST_DEEP) style = APP_SHUTDOWN_STAGED;
     if (style == s_shutdown_style) return;
     s_shutdown_style = style;
     // 旧固件将仅浅睡/定时档回落为彻底关机。/ Older firmware falls back from light-only/timed styles to immediate off.
@@ -2031,7 +2031,7 @@ static uint32_t backup_shutdown_style_checksum(const settings_backup_shutdown_st
 static bool backup_shutdown_style_valid(const settings_backup_shutdown_style_t *style) {
     uint32_t stored = 0;
     for (unsigned i = 0; i < 4; ++i) stored |= (uint32_t)style->checksum[i] << (8 * i);
-    return style->style <= APP_SHUTDOWN_LIGHT_60 && stored == backup_shutdown_style_checksum(style);
+    return style->style <= APP_SHUTDOWN_HOST_DEEP && stored == backup_shutdown_style_checksum(style);
 }
 // v28 追加触摸震动开关与强度；旧备份回落开启、弱档。
 // V28 appends the touch-vibration switch and intensity; older backups fall back to on and weak.
@@ -2711,7 +2711,7 @@ esp_err_t app_settings_backup_restore(void) {
     // any backup; light-only and timed styles survive as is.
     app_shutdown_style_t shutdown_mode = version >= 27 ? (app_shutdown_style_t)shutdown_style.style
         : ((staged_shutdown & 1) ? APP_SHUTDOWN_STAGED : APP_SHUTDOWN_FULL);
-    if (shutdown_mode < APP_SHUTDOWN_LIGHT || shutdown_mode > APP_SHUTDOWN_LIGHT_60)
+    if (shutdown_mode < APP_SHUTDOWN_LIGHT || shutdown_mode > APP_SHUTDOWN_HOST_DEEP)
         shutdown_mode = APP_SHUTDOWN_STAGED;
 
     nvs_handle_t h;

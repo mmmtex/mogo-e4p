@@ -2647,7 +2647,7 @@ int main(void) {
         s_shutdown_style=APP_SHUTDOWN_FULL;app_settings_init();
         assert(app_settings_shutdown_minutes()==durations[style]);
     }
-    const unsigned invalid_styles[]={APP_SHUTDOWN_FULL,6,255};
+    const unsigned invalid_styles[]={APP_SHUTDOWN_FULL,7,255};
     for(unsigned i=0;i<sizeof(invalid_styles)/sizeof(invalid_styles[0]);++i){
         loaded_shutdown=invalid_styles[i];has_shutdown=true;app_settings_init();
         assert(app_settings_shutdown_style()==APP_SHUTDOWN_STAGED&&!app_settings_shutdown_minutes());
@@ -2655,7 +2655,7 @@ int main(void) {
         app_settings_set_shutdown_style((app_shutdown_style_t)invalid_styles[i]);
         assert(app_settings_shutdown_style()==APP_SHUTDOWN_STAGED&&loaded_shutdown==APP_SHUTDOWN_STAGED);
     }
-    settings_backup_shutdown_style_t bad_shutdown={.style=6};
+    settings_backup_shutdown_style_t bad_shutdown={.style=7};
     uint32_t bad_hash=backup_shutdown_style_checksum(&bad_shutdown);
     for(unsigned i=0;i<4;++i)bad_shutdown.checksum[i]=(uint8_t)(bad_hash>>(8*i));
     assert(!backup_shutdown_style_valid(&bad_shutdown));

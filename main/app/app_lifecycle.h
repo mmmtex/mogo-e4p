@@ -17,6 +17,9 @@ bool app_lifecycle_pause_for_lock(void);
 /// 全部通过后沿用关机入口的尽力停止蓝牙，结果不改变原下电流程。
 /// On admission retain the shutdown entry's best-effort Bluetooth stop, whose result does not alter the existing power-down flow.
 bool app_lifecycle_prepare_poweroff(void);
+/// 主机真深睡交接：和关机相同的准入检查，但保留蓝牙重连目标并写入 NVS，冷启动唤醒后能自动连回。
+/// / Host deep-sleep handoff: the same admission checks as power-off, but keeps the Bluetooth reconnect target and persists it to NVS so a cold-boot wake reconnects.
+bool app_lifecycle_prepare_host_deep(void);
 
 typedef struct {
     bool jobs_ready; ///< 文件任务交还失败时调用方立即返回 / Caller returns immediately on file-job handoff failure

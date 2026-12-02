@@ -177,3 +177,10 @@ CONFIG_LIBC_TIME_SYSCALL_USE_RTC_HRT=y
 CONFIG_LWIP_SNTP_MAX_SERVERS=3
 CONFIG_LWIP_DNS_MAX_HOST_IP=2
 CONFIG_LWIP_SNTP_STARTUP_DELAY=n
+
+# 启动提速（深睡唤醒恢复）：bootloader 日志降到 WARN，减少开机串口输出；
+# 深睡唤醒时跳过整镜像 SHA-256 校验（唤醒源已知，省几十毫秒）。
+# Boot speedup (deep-sleep wake restore): lower the bootloader log to WARN to cut boot console output;
+# skip the full-image SHA-256 validation on deep-sleep wake (the wake source is known, saving tens of ms).
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y

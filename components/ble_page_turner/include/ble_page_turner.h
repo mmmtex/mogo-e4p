@@ -149,6 +149,9 @@ esp_err_t ble_pt_stop(uint32_t timeout_ms);
 /// poll() reconnects to the retained target. The controller must not stay active across light
 /// sleep -- its first HCI command after wake trips an internal BTDM controller assert.
 esp_err_t ble_pt_stop_for_sleep(uint32_t timeout_ms);
+/// 深睡唤醒是冷启动：把当前重连目标写进 NVS（空则擦掉），栈起来时读回。
+/// / A deep-sleep wake is a cold boot: write the current reconnect target to NVS (erase when empty) so the stack can restore it.
+void ble_pt_target_persist(void);
 bool ble_pt_running(void);
 /// WiFi 分配前释放蓝牙并禁止重启，结束后释放占用；失败不允许继续分配网络。
 /// Stop BLE before WiFi allocations and inhibit restarts until released; abort networking on failure.

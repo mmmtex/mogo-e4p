@@ -40,6 +40,9 @@ esp_err_t board_sd_start_probe(void);
 /// 查询有效 CD 并锁存拔卡失效；检测通信失败保留快照。重新插入须显式 remount。
 /// / Latch removal only from valid CD; detection I/O failure preserves snapshots. Reinsertion needs explicit remount.
 esp_err_t board_sd_get_info(board_sd_info_t* info);
+/// 等后台探测结束（信号量）；探测未在跑时立即返回当前状态。开机恢复路径用它替掉固定 3 秒轮询。
+/// / Wait for the background probe on a semaphore; return the current state at once when no probe runs. The boot resume path uses it instead of a fixed 3-second poll.
+esp_err_t board_sd_wait_ready(uint32_t timeout_ms);
 /// 更新空间快照，不重挂载、不写卡；勿在 render 中调用。
 /// Refresh allocation statistics without remounting or writing; never call from render.
 esp_err_t board_sd_refresh_space(void);

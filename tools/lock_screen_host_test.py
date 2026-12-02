@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as folder:
 #define LOW_H 136
 #define RADIUS 72
 #define ART_MAGIC UINT32_C(0x50414432)
+#define ART_MAGIC_RLE UINT32_C(0x50414433)
 #define LOCK_SCREEN_CACHE_PARENT "FOLDER"
 #define LOCK_ART_PATH LOCK_SCREEN_CACHE_PARENT "/locks/pin-background.bin"
 #define MALLOC_CAP_SPIRAM 1
@@ -88,6 +89,7 @@ static void epd_poweroff(void){}
 static bool ui_builtin_image_draw(uint8_t *fb,int image){assert(image==UI_BUILTIN_IMAGE_LOCK);memset(fb,224,FRAME_BYTES);return true;}
 static size_t heap_caps_get_free_size(int caps){(void)caps;return low_memory?1024*1024:8*1024*1024;}
 static void *heap_caps_malloc(size_t n,int caps){(void)caps;++original_allocs;return malloc(n);}
+static void heap_caps_free(void *p){free(p);}
 static bool lock_clock_draw(uint8_t *fb){++clock_draws;memset(fb,(uint8_t)(0x30+clock_draws),FRAME_BYTES);return true;}
 static void lock_clock_presented(bool success){assert(success);++clock_presented;}
 static void app_lock_wait_key_idle(int ms){(void)ms;}
@@ -118,12 +120,12 @@ enum EpdDrawError display_refresh_area(EpdiyHighlevelState *h, display_refresh_i
     return update_display_area_diff_with(h, intent==DISPLAY_REFRESH_DETAIL?&E0470_WAVEFORM:&E0470_FOLLOW_WAVEFORM,
                                          intent==DISPLAY_REFRESH_DETAIL?MODE_GL16:MODE_DU,a);
 }
-'''.replace('FOLDER',str(p))
+'''.replace('FOLDER',str(p).replace('\\','/'))
  # Declarations precede the backdrop stub; state/hit logic comes from the production pad.
  unit=unit.replace('static void ui_pinpad_paint_input(', 'void ui_pinpad_paint_input(').replace('static void ui_pinpad_begin(', 'void ui_pinpad_begin(').replace('static void ui_pinpad_paint(', 'void ui_pinpad_paint(')
  for n in ('ui_pinpad_full','ui_pinpad_entry_area','ui_pinpad_end','ui_pinpad_reset','key_rect','joined','hit_test','ui_pinpad_handle'):
   unit+=function(n,ROOT/'main/ui/ui_pinpad.c')+'\n'
- for n in ('checksum','wallpaper_key','lock_screen_restore','lock_screen_save','restore_art','present','present_input','lock_screen_authenticate'):
+ for n in ('checksum','rle_encode','rle_decode','wallpaper_key','lock_screen_restore','lock_screen_save','restore_art','present','present_input','lock_screen_authenticate'):
   unit+=function(n,ROOT/'main/lock/lock_screen.c')+'\n'
  unit+=r'''
 static void start(void){clock_draws=clock_presented=pad_backgrounds=original_allocs=0;idx=sample_count=waits=verified=ready=held=pushes=fulls=entries=settles=0;now=0;power_pending=0;memset(framebuffer,0x37,sizeof(framebuffer));add(0,0,0,0);}

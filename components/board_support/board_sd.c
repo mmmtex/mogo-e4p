@@ -27,6 +27,7 @@
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "board_hardware.h"
 #include "device_power.h"
 #include "sdmmc_cmd.h"
@@ -61,6 +62,9 @@ static bool filesystem_unreadable;
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool media_invalidated;
 static board_sd_info_t cached_info;
+// 后台探测完成信号：开机恢复路径等它，替掉固定 3 秒轮询。
+// Background-probe-done signal: the boot resume path waits on it instead of a fixed 3-second poll.
+static SemaphoreHandle_t s_ready_sem;
 
 // 已挂载或正在挂载时，一次「不在位」多半是 I2C 读错或触点抖动：连续确认够久才判掉卡。
 // While mounted or mounting, a single "absent" is usually a bad I2C read or contact bounce;
@@ -198,6 +202,9 @@ static void publish_info(const board_sd_info_t* info) {
     probe_state = 2;
     const bool log_available = cached_info.mounted && !media_invalidated && info->error == ESP_OK;
     portEXIT_CRITICAL(&state_lock);
+    // 探测已出结果：叫醒任何在等就绪的恢复路径。
+    // The probe has a result: wake any resume path waiting for readiness.
+    if (s_ready_sem) xSemaphoreGive(s_ready_sem);
     (void)device_power_batt_log_storage(log_available, 2000);
 }
 
@@ -449,6 +456,7 @@ static void probe_task(void* arg) {
 }
 
 esp_err_t board_sd_start_probe(void) {
+    if (!s_ready_sem) s_ready_sem = xSemaphoreCreateBinary();
     bool present = true;
     esp_err_t detect_err = board_sd_detect(&present);
     portENTER_CRITICAL(&state_lock);
@@ -482,6 +490,19 @@ esp_err_t board_sd_start_probe(void) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_ERR_NOT_FINISHED;
+}
+
+esp_err_t board_sd_wait_ready(uint32_t timeout_ms) {
+    portENTER_CRITICAL(&state_lock);
+    const int st = probe_state;
+    portEXIT_CRITICAL(&state_lock);
+    // 没有在跑的探测：立即按当前状态返回，绝不阻塞。
+    // No probe running: return the current state at once, never block.
+    if (st != 1) return ESP_OK;
+    if (s_ready_sem == NULL) return ESP_ERR_INVALID_STATE;
+    // 探测在跑：等它结束，替掉 150×20ms 的固定轮询。
+    // A probe is running: wait for it to finish, replacing the 150×20ms fixed poll.
+    return xSemaphoreTake(s_ready_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 
 esp_err_t board_sd_get_info(board_sd_info_t* info) {

@@ -37,6 +37,7 @@
 #include <sys/stat.h>
 #include "app_registry.h"
 #include "display.h"
+#include "display_refresh.h"
 #include "epd_highlevel.h"
 #include "epd_test.h"
 #include "epdiy.h"
@@ -147,9 +148,9 @@ static void glyph_failure_note(uint32_t codepoint, int gid, int pixel_height,
 // 缓存验证失败时继续原开机路径，不假设未知屏幕已经全白。
 // A rejected cache keeps the original startup path; never assume an unknown panel is white.
 static bool restore_retained_lock(EpdiyHighlevelState *hl,uint8_t *framebuffer) {
-    board_sd_info_t info;
-    for(unsigned wait=0;wait<150 && board_sd_get_info(&info)==ESP_ERR_NOT_FINISHED;++wait)
-        vTaskDelay(pdMS_TO_TICKS(20));
+    // 等后台探测结束（信号量），不再固定轮询 3 秒；探测未起步时立即返回。
+    // Wait for the background probe on a semaphore instead of a fixed 3-second poll; return at once when no probe is running.
+    board_sd_wait_ready(3000);
     if(!lock_screen_restore(framebuffer))return false;
     memcpy(hl->back_fb,framebuffer,(size_t)epd_width()*epd_height()/2);
     return true;
@@ -181,8 +182,8 @@ void app_main(void) {
 
     board_handle_t hw;
     if (board_init(&hw) != ESP_OK) return;
-    cellular_service_init();
-    network_service_init();
+    // 模组能力探测与网络路由推迟到首帧之后（app_loop 里调用），不影响首帧上屏。
+    // Modem capability probing and network routing are deferred past the first frame (called in app_loop).
     // 马达能力与定时器在板级就绪后建立；开关/强度已由设置初始化写入。
     // / Set up the motor timer once the board is ready; settings init already applied switch and intensity.
     haptics_init();
@@ -240,6 +241,15 @@ void app_main(void) {
         (void)ui_builtin_image_draw(framebuffer, UI_BUILTIN_IMAGE_LOADING);
         update_display_from_white(&hl);
     }
+    // 唤醒信号：深睡/断电恢复时面板一上电就推一个窄条，证明设备活着，再在后台装配字体与开书；
+    // 首帧整屏 GC16/GL16 会盖掉这条。仅恢复路径触发，冷启动走开机图不需要。
+    // Waking signal: on a deep/power-off resume push a thin strip the moment the panel is up, then assemble fonts and open the book behind it; the first full frame covers it. Resume path only.
+    if (resuming) {
+        epd_poweron();
+        EpdRect bar = { .x = 0, .y = 0, .width = epd_width(), .height = 6 };
+        memset(framebuffer, 0x00, (size_t)epd_width() * 6 / 2);
+        guard_draw_result(&hl, display_refresh_area(&hl, DISPLAY_REFRESH_DETAIL, bar, DISPLAY_REFRESH_DEFAULT));
+    }
     rp_boot_mark("splash");
 
     ttf_font_set_failure_hook(glyph_failure_note);
@@ -271,11 +281,7 @@ void app_main(void) {
         else {
             // 挂载等待有界；恢复入口已消费，无卡或资源失败不会反复自动开书。
             // Bound mount waiting after consuming the checkpoint; absent media or failed resources cannot auto-open in a loop.
-            if (!strncmp(resume.path, "/sdcard/", 8)) {
-                board_sd_info_t info;
-                for (unsigned wait = 0; wait < 150 && board_sd_get_info(&info) == ESP_ERR_NOT_FINISHED; ++wait)
-                    vTaskDelay(pdMS_TO_TICKS(20));
-            }
+            if (!strncmp(resume.path, "/sdcard/", 8)) board_sd_wait_ready(3000);
             if (!strncmp(resume.path, "/flash/books/", 13) && !book_store_flash_ready()) {
                 book_store_root_t roots[BOOK_STORE_ROOT_MAX]; int count;
                 (void)book_store_roots(roots, &count);
@@ -294,7 +300,10 @@ void app_main(void) {
     rp_boot_mark("resume");
     // 定时关机后的恢复也是解锁转场，首张目标页使用完整48相。
     // Resume after timed power-off is also an unlock transition; use complete 48-phase GC16 for its first target frame.
-    if (resuming) display_request_full_refresh();
+    // 恢复且锁屏帧已校验回前后帧时，首帧走真实差分 GL16（省掉 48 相 GC16）；
+    // 只有没恢复出锁屏帧（面板状态未知）才强制整屏 GC16。
+    // On resume with a validated retained lock frame the first frame uses a true differential GL16 (skipping the 48-phase GC16); only an unknown panel state forces the full GC16.
+    if (resuming && !restored_lock) display_request_full_refresh();
     app_loop_run(&(app_loop_config_t){
         .hl = &hl,
         .fb = framebuffer,

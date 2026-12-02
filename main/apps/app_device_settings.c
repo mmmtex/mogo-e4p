@@ -730,7 +730,10 @@ static void back_header(uint8_t *fb, const char *title) {
 }
 
 static EpdRect standby_mode_rect(unsigned row, bool timed) {
-    return (EpdRect){36, 300 + (int)row * 154, 612, row == 2 && timed ? 222 : 132};
+    // 第 4 档「主机深睡」放在定时档（最高到 830）之下，避开时长按钮；导航在 1112，不重叠。
+    // The fourth mode (host deep sleep) sits below the timed card (which reaches 830) and clear of the duration buttons; the nav is at 1112.
+    const int y = row == 3 ? 848 : 300 + (int)row * 154;
+    return (EpdRect){36, y, 612, row == 2 && timed ? 222 : 132};
 }
 
 static EpdRect standby_duration_rect(unsigned column) {
@@ -1432,13 +1435,15 @@ static void render(app_ctx_t *ctx, uint8_t *fb) {
         back_header(fb, "待机方式");
         section(fb, 248, "选择锁屏后的待机方式");
         bool timed = app_settings_shutdown_minutes() != 0;
-        const char *labels[] = {"彻底关机", "仅浅睡", "浅睡后关机"};
+        const char *labels[] = {"彻底关机", "仅浅睡", "浅睡后关机", "主机深睡"};
         const char *details[] = {"锁屏即彻底断电；画面保留，长按电源键约 1 秒开机",
                                  "锁屏画面保留；不断电，按键返回关机前页面",
-                                 "锁屏后开始计时；提前唤醒取消本轮计时"};
-        for (int i = 0; i < 3; ++i) {
+                                 "锁屏后开始计时；提前唤醒取消本轮计时",
+                                 "锁屏后主机真深睡；短按电源键即重启回检查点"};
+        for (int i = 0; i < 4; ++i) {
             EpdRect box = standby_mode_rect((unsigned)i, timed);
             bool active = i == 2 ? timed :
+                i == 3 ? app_settings_shutdown_style() == APP_SHUTDOWN_HOST_DEEP :
                 app_settings_shutdown_style() == (app_shutdown_style_t)(APP_SHUTDOWN_STAGED + i);
             settings_card(fb, box, 22, active ? 0xd0 : UI_GRAY_WHITE, 0x70);
             ui_text(fb, 64, box.y + 23, 29, labels[i], EPD_DRAW_ALIGN_LEFT, false);
@@ -2399,13 +2404,15 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
                 return APP_REDRAW_PAGE;
             }
         }
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             EpdRect box = standby_mode_rect((unsigned)i, timed);
             if (!ui_rect_hit(box, ev->x0, y)) continue;
             if (i < 2)
                 app_settings_set_shutdown_style((app_shutdown_style_t)(APP_SHUTDOWN_STAGED + i));
-            else if (!timed)
+            else if (i == 2 && !timed)
                 app_settings_set_shutdown_style(APP_SHUTDOWN_LIGHT_10);
+            else if (i == 3)
+                app_settings_set_shutdown_style(APP_SHUTDOWN_HOST_DEEP);
             return APP_REDRAW_PAGE;
         }
         return APP_REDRAW_NONE;
