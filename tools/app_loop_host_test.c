@@ -1313,3 +1313,4 @@ void lock_images_close(void){}
 bool ui_avatar_quiesce(unsigned timeout) { (void)timeout; return true; }
 esp_err_t ble_pt_stop(uint32_t timeout) { (void)timeout; return ESP_OK; }
 esp_err_t ble_pt_stop_for_sleep(uint32_t timeout) { (void)timeout; return ESP_OK; }
+void ble_pt_target_persist(void) {}

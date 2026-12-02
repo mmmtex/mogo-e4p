@@ -142,12 +142,14 @@ static int binding_handles;
 typedef int nvs_handle_t;
 #define NVS_NS_BINDINGS "bindings"
 #define NVS_NS_BONDS "bonds"
+#define NVS_NS_BLE_STATE "state"
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 // 句柄 1 = 手动映射，句柄 2 = bond 命名空间里的解码提示缓存。
 // Handle 1 is manual bindings; handle 2 is the decode-hint cache in the bond namespace.
 static esp_err_t nvs_open(const char *ns,int mode,nvs_handle_t *h){
  if(!strcmp(ns,NVS_NS_BONDS)){assert(mode==NVS_READONLY||mode==NVS_READWRITE);*h=2;return ESP_OK;}
+ if(!strcmp(ns,NVS_NS_BLE_STATE)){assert(mode==NVS_READONLY);*h=3;return ESP_OK;}
  assert(!strcmp(ns,NVS_NS_BINDINGS)&&(mode==NVS_READONLY||mode==NVS_READWRITE));if(binding_error==1)return ESP_FAIL;*h=1;binding_handles++;return ESP_OK;}
 static esp_err_t nvs_set_blob(nvs_handle_t h,const char*k,const void*in,size_t len){assert(h==1&&len==sizeof(persisted));if(binding_error==2)return ESP_FAIL;snprintf(persisted_key,sizeof(persisted_key),"%s",k);memcpy(persisted,in,len);return ESP_OK;}
 static esp_err_t nvs_get_blob(nvs_handle_t h,const char*k,void*out,size_t*len){assert(h==1&&*len==sizeof(persisted));if(strcmp(k,persisted_key))return ESP_FAIL;memcpy(out,persisted,*len);return ESP_OK;}
@@ -157,14 +159,15 @@ static bool hint_stored;
 static esp_err_t nvs_get_u8(nvs_handle_t h,const char*k,uint8_t*v){assert(h==2);if(!hint_stored||strcmp(k,hint_key_stored))return ESP_FAIL;*v=hint_bits;return ESP_OK;}
 static esp_err_t nvs_set_u8(nvs_handle_t h,const char*k,uint8_t v){assert(h==2&&strlen(k)<sizeof(hint_key_stored));snprintf(hint_key_stored,sizeof(hint_key_stored),"%s",k);hint_bits=v;hint_stored=true;return ESP_OK;}
 static esp_err_t nvs_erase_key(nvs_handle_t h,const char*k){assert(h==2);if(!strcmp(k,hint_key_stored))hint_stored=false;return ESP_OK;}
-static esp_err_t nvs_commit(nvs_handle_t h){assert(h==1||h==2);return binding_error==3?ESP_FAIL:ESP_OK;}
-static void nvs_close(nvs_handle_t h){if(h==1)binding_handles--;}
+static esp_err_t nvs_get_str(nvs_handle_t h,const char*k,char*out,size_t*len){assert(h==3);(void)k;(void)out;(void)len;return ESP_FAIL;}
+static esp_err_t nvs_commit(nvs_handle_t h){assert(h==1||h==2||h==3);return binding_error==3?ESP_FAIL:ESP_OK;}
+static void nvs_close(nvs_handle_t h){if(h==1)binding_handles--;if(h==3){} }
 
 '''
 for name in ('addr_hash','bond_key','bindings_load','lifecycle_take','lifecycle_give','ble_pt_input_serial','key_push','raw_push','frame_of','frame_same',
              'frame_idle','raw_release','raw_reset','raw_frame','extract_primary_code',
              'usage_to_special','emit_usage','ingest_report','ble_pt_pop_key','ble_pt_pop_raw',
-             'ble_pt_learn_begin','ble_pt_bind','ble_pt_binding','start_locked','stop_locked','ble_pt_start','ble_pt_stop',
+             'ble_pt_learn_begin','ble_pt_bind','ble_pt_binding','target_restore','start_locked','stop_locked','ble_pt_start','ble_pt_stop',
              'ble_pt_stop_for_sleep','ble_pt_network_acquire','ble_pt_network_release','note_report','scan_cb','ble_pt_device_count',
              'ble_pt_device','ble_pt_action_for_frame','ble_pt_action_for_usage',
              'hint_key','hints_load','hints_save','hints_clear'):

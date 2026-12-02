@@ -62,6 +62,7 @@ size_t ttf_font_cache_clear_all(void) { event('F'); return 0; }
 size_t ui_font_cache_clear(void) { event('V'); return 0; }
 esp_err_t ble_pt_stop(uint32_t timeout_ms) { assert(timeout_ms == 2000); event('B'); return ble_error; }
 esp_err_t ble_pt_stop_for_sleep(uint32_t timeout_ms) { assert(timeout_ms == 2000); event('L'); return ble_error; }
+void ble_pt_target_persist(void) {}
 
 int main(void) {
     app_ctx_t ctx = {0}; expected_ctx = &ctx;

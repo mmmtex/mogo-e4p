@@ -14,7 +14,7 @@ for name in ('driver/sdmmc_host.h', 'driver/gpio.h', 'esp_log.h', 'esp_vfs_fat.h
     p = out / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('#pragma once\n', encoding='utf-8')
-for name in ('ff.h','diskio_sdmmc.h','device_power.h'):
+for name in ('ff.h','diskio_sdmmc.h','device_power.h','freertos/semphr.h'):
     (out/name).write_text((root/'tools/sd_probe_stubs'/name).read_text())
 source = r'''
 #include <assert.h>
