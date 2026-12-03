@@ -3,6 +3,18 @@
 按版本简述对用户可见的变化；使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by release; see [README](../README.md) for usage.
 
+## v1.1.3 深睡停卡、断电断轨与换头像首帧 / Deep-sleep card park, rail cut and first-frame avatar · 2026-12-04
+
+- 深睡（息屏锁屏、关机）在拉低 EN 之前先把 TF 卡卸载落盘、释放 SDMMC 主机并压低卡侧引脚，唤醒后重新探测挂载；浅睡不受影响。
+- 主机深睡才切断 P05（`IO_CAM_SCR`）屏供电轨；浅睡保留该轨，因为它还挂着未核实的负载。
+- 头像变更后，首页与设置页首帧直接显示新头像，不再先画内置默认头像再局部刷新叠加。
+- 边界、回退与验证见 [S31 耗电优化](development/guides/POWER.md)。本机无编译器与固件环境，编译与宿主回归由 CI 验证，真机未验证。
+
+- Deep sleep (screen-off lock, power-off) unmounts and flushes the TF card, releases the SDMMC host and holds the card pins low before EN drops, then re-probes the mount on wake; light sleep is unchanged.
+- Only the deep-sleep host path cuts the P05 (IO_CAM_SCR) panel rail; light sleep keeps it because it still carries an unverified load.
+- After an avatar change, the home and settings pages paint the new avatar on the first frame instead of drawing the built-in default and layering a partial refresh over it.
+- Boundaries, rollback and verification: [S31 power tuning](development/guides/POWER.md). No compiler or firmware toolchain locally, so the build and host regressions are verified by CI; nothing is verified on the device yet.
+
 ## v1.1.3 本地自动开 Wi-Fi 开关 / Local auto-Wi-Fi switch · 2026-12-03
 
 - 无线网络页头右侧新增「高级」入口（与左侧返回图标同高、留白对称），高级页内提供「自动打开 Wi-Fi」开关，默认开启并即时保存。

@@ -17,7 +17,7 @@ rollback. The changes are ported from the S31 branch of
   推进挂在这条路径上，拉长会改动状态栏刷新的既有契约，而省下的是每轮几千字节总线流量。
 - 每次真实输入（触摸、按键、BLE 翻页、待切页/弹窗）立即回到 5 ms 与最高主频。
 - 显示出口 `display_present_begin()` 持推屏锁，面板扫描/推屏期间强制最高主频；嵌套只计数，最外层升频。
-- 浅睡仍由 `main/power/sleep.c` 的显式事务负责（关 LCD、停 SD、断轨、降引脚）；IDF 自动浅睡会绕过
+- 浅睡仍由 `main/power/sleep.c` 的显式事务负责（关 LCD、断轨、降引脚；深睡另停卡，见 §8）；IDF 自动浅睡会绕过
   那套准备，因此保持关闭。
 
 - `CONFIG_PM_ENABLE=y` in `sdkconfig.defaults`, with automatic light sleep **off**.
@@ -30,8 +30,9 @@ rollback. The changes are ported from the S31 branch of
   immediately.
 - `display_present_begin()` holds a render lock across every panel scan/present; nesting is counted and
   only the outermost acquisition raises the frequency.
-- Light sleep remains owned by the explicit transaction in `main/power/sleep.c` (LCD off, SD parked,
-  rails cut, pins held). IDF automatic light sleep stays off because it would bypass that preparation.
+- Light sleep remains owned by the explicit transaction in `main/power/sleep.c` (LCD off, rails cut,
+  pins held; deep sleep additionally parks the SD card, §8). IDF automatic light sleep stays off because it
+  would bypass that preparation.
 
 ## 2. BLE 重连退避 / BLE reconnect back-off
 
@@ -144,3 +145,43 @@ remote no longer degenerates into continuous scanning from a 4 s retry plus a 10
   the wakeups and bus accesses.
 - Also a code-level direction only: device acceptance must confirm the first-touch latency and drag
   responsiveness have not regressed.
+
+## 8. 深睡停卡与断电断轨 / Deep-sleep card park and rail cut
+
+- 主机深睡（`app_enter_host_sleep()`，`APP_SLEEP_DEEP`/`APP_SLEEP_OFF`）在拉低 EN 之前调
+  `board_sd_park()`：先 `close_card()` 卸载落盘并释放卡对象，再 `sdmmc_host_deinit()` 关掉 SDMMC
+  主机时钟，最后把 CLK/CMD/D0–D3 压低，避免休眠期间卡侧引脚悬空漏电。挂载本身失败时保留原挂载
+  状态、只返回错误，不误清探测状态。
+- 唤醒侧 `board_sd_restore()` 反向还原引脚，清掉 `cached_info`/`media_invalidated`/`probe_state`/
+  `cd_absent_reads`，再 `board_sd_start_probe()` 重新探测挂载；按 `board_sd.h` 既有约定，调用前必须
+  已关闭全部字体、阅读与上传句柄。
+- 范围只覆盖深睡：浅睡（`light_sleep_wait_until()`、`app_lock_sleep_wait()`）靠 IOE/触摸/加速度
+  中断唤醒，那条路径不碰 SD 卡，也不动 P05。深睡失败回滚时先 `periph_resume()` 再
+  `board_sd_restore()`，避免 IOE 仍处掉电态时去挂卡。
+- P05（`IO_CAM_SCR`）只在整机断电（`board_ioe_sleep(true)`）时切断，`board_ioe_wake()` 写回端口前恢复；
+  浅睡不切断该轨，因为它上面还挂着未核实的负载。
+- 验证边界：云端 `idf.py --preview build` 通过，宿主回归 129 套中 126 套通过（`sleep_power`、`media` 绿）；
+  待机电流与唤醒后 TF 卡是否可读尚未在真机验收，收益只是代码推算的方向。
+- 回退：删掉 `app_enter_host_sleep()` 里的两处调用即回到旧行为，`board_sd_park/restore` 接口本身
+  不改变既有挂载语义。
+
+- The host deep sleep (`app_enter_host_sleep()`, `APP_SLEEP_DEEP`/`APP_SLEEP_OFF`) calls
+  `board_sd_park()` before EN drops: `close_card()` unmounts and flushes and releases the card object,
+  `sdmmc_host_deinit()` shuts the SDMMC host clock down, and CLK/CMD/D0–D3 are held low so the card-side
+  pins do not leak while asleep. If the unmount fails the previous mount is kept and only the error is
+  returned, without corrupting the probe state.
+- On wake, `board_sd_restore()` restores the pin mode, clears `cached_info`/`media_invalidated`/`probe_state`/
+  `cd_absent_reads` and re-probes the mount through `board_sd_start_probe()`; as `board_sd.h` already
+  requires, every font, reader and upload handle must be closed before calling it.
+- Only deep sleep is covered. Light sleep (`light_sleep_wait_until()`, `app_lock_sleep_wait()`) wakes on
+  IOE, touch and accelerometer interrupts, so that path touches neither the SD card nor P05. On the deep
+  sleep failure path `periph_resume()` runs before `board_sd_restore()`, so the card is not mounted while
+  the IOE is still in its powered-down state.
+- P05 (`IO_CAM_SCR`) is cut only for the whole-power cut (`board_ioe_sleep(true)`) and restored by
+  `board_ioe_wake()` before it writes the port back; light sleep keeps the rail because it still carries
+  an unverified load.
+- Verification boundary: the cloud `idf.py --preview build` passes and 126 of the 129 host regression
+  suites pass (`sleep_power` and `media` green); standby current and whether the TF card is readable after
+  wake are not verified on hardware yet, so the saving is a code-reasoned direction.
+- Rollback: deleting the two calls in `app_enter_host_sleep()` returns to the previous behaviour; the
+  `board_sd_park/restore` pair does not change the existing mount semantics on its own.
