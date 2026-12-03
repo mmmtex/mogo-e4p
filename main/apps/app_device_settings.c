@@ -1646,6 +1646,7 @@ static void settings_prepare_profile(void) {
     // Same as the dashboard: read the processed cache first so the first frame is not the builtin icon.
     bool changed=strcmp(path,s_avatar_path)!=0;
     if(changed||!s_avatar_ready) {
+        if(changed)avatar_prime_caches(path);
         if(ui_wallpaper_avatar_cached(path,s_avatar_pixels,82)) {
             if(changed)ui_avatar_invalidate();
             snprintf(s_avatar_path,sizeof(s_avatar_path),"%s",path);
@@ -2186,7 +2187,6 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
             int i = (y - 374) / 96, index = s_wallpaper_page * 7 + i;
             if (index >= 0 && index < s_wallpaper_count && (y - 374) % 96 < 80) {
                 app_settings_set_avatar_path(s_wallpapers[index].path);
-                avatar_prime_caches(s_wallpapers[index].path);
                 settings_prepare_profile();
                 s_page = SETTINGS_PROFILE;
                 return APP_REDRAW_PAGE;
