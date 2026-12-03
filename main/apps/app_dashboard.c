@@ -401,7 +401,19 @@ static void draw_cover(uint8_t *fb,const home_book_t *item,EpdRect bounds,bool p
 static void avatar_prepare_state(void) {
     const char *path=app_settings_avatar_path();
     if(pico_boot_recovery()||!path[0]){ui_avatar_request("",60);s_avatar_ready=s_avatar_pending=false;s_avatar_path[0]=0;return;}
-    if(strcmp(path,s_avatar_path))s_avatar_ready=false;
+    // 先读成品缓存：换头像后首帧直接推出新图，不再先画内置图标、下一次局部刷新再叠一遍。
+    // Read the processed cache first: after a change the first frame already carries the new
+    // avatar instead of painting the builtin icon and overlaying it on a later partial refresh.
+    bool changed=strcmp(path,s_avatar_path)!=0;
+    if(changed||!s_avatar_ready) {
+        if(ui_wallpaper_avatar_cached(path,s_avatar,60)) {
+            if(changed)ui_avatar_invalidate();
+            snprintf(s_avatar_path,sizeof(s_avatar_path),"%s",path);
+            s_avatar_ready=true;s_avatar_pending=false;
+            return;
+        }
+        s_avatar_ready=false;
+    }
     snprintf(s_avatar_path,sizeof(s_avatar_path),"%s",path);
     ui_avatar_request(path,60);
     ui_avatar_state_t state=ui_avatar_poll(path,60,s_avatar);

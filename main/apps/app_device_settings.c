@@ -1629,10 +1629,31 @@ static void render(app_ctx_t *ctx, uint8_t *fb) {
     }
 }
 
+// 选头像时同步生成两种使用尺寸的成品缓存，设置页与首页首帧都直接命中。
+// Build both processed sizes synchronously on selection so the settings page and the first
+// dashboard frame both hit the cache instead of painting the builtin icon first.
+static void avatar_prime_caches(const char *path) {
+    if (!path || !path[0] || pico_boot_recovery()) return;
+    (void)ui_wallpaper_prepare_avatar(path, s_avatar_pixels, 82);
+    uint8_t *home = heap_caps_malloc(60u * 60u, MALLOC_CAP_8BIT);
+    if (home) { (void)ui_wallpaper_prepare_avatar(path, home, 60); heap_caps_free(home); }
+}
+
 static void settings_prepare_profile(void) {
     const char *path=app_settings_avatar_path();
     if(pico_boot_recovery()||!path[0]){ui_avatar_request("",60);s_avatar_ready=s_avatar_pending=false;s_avatar_path[0]=0;return;}
-    if(strcmp(path,s_avatar_path))s_avatar_ready=false;
+    // 与首页同理，先读成品缓存，避免首帧落到内置图标。
+    // Same as the dashboard: read the processed cache first so the first frame is not the builtin icon.
+    bool changed=strcmp(path,s_avatar_path)!=0;
+    if(changed||!s_avatar_ready) {
+        if(ui_wallpaper_avatar_cached(path,s_avatar_pixels,82)) {
+            if(changed)ui_avatar_invalidate();
+            snprintf(s_avatar_path,sizeof(s_avatar_path),"%s",path);
+            s_avatar_ready=true;s_avatar_pending=false;
+            return;
+        }
+        s_avatar_ready=false;
+    }
     snprintf(s_avatar_path,sizeof(s_avatar_path),"%s",path);
     ui_avatar_request(path,82);
     ui_avatar_state_t state=ui_avatar_poll(path,82,s_avatar_pixels);
@@ -2160,11 +2181,13 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
     }
     if (s_page == SETTINGS_AVATAR) {
         if (y < 190) { s_page = SETTINGS_PROFILE; return APP_REDRAW_PAGE; }
-        if (y >= 270 && y < 354) { app_settings_set_avatar_path(""); s_page = SETTINGS_PROFILE; return APP_REDRAW_PAGE; }
+        if (y >= 270 && y < 354) { app_settings_set_avatar_path(""); settings_prepare_profile(); s_page = SETTINGS_PROFILE; return APP_REDRAW_PAGE; }
         if (y >= 374 && y < 1046) {
             int i = (y - 374) / 96, index = s_wallpaper_page * 7 + i;
             if (index >= 0 && index < s_wallpaper_count && (y - 374) % 96 < 80) {
                 app_settings_set_avatar_path(s_wallpapers[index].path);
+                avatar_prime_caches(s_wallpapers[index].path);
+                settings_prepare_profile();
                 s_page = SETTINGS_PROFILE;
                 return APP_REDRAW_PAGE;
             }
