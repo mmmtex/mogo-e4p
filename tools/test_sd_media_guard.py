@@ -7,7 +7,7 @@ import shutil, subprocess
 root = Path(__file__).resolve().parents[1]
 out = root / 'build/sd-media-test'
 out.mkdir(parents=True, exist_ok=True)
-for name in ('driver/sdmmc_host.h', 'esp_log.h', 'esp_vfs_fat.h', 'esp_timer.h',
+for name in ('driver/sdmmc_host.h', 'driver/gpio.h', 'esp_log.h', 'esp_vfs_fat.h', 'esp_timer.h',
              'freertos/FreeRTOS.h', 'freertos/task.h', 'board_hardware.h',
              'sdmmc_cmd.h', 'esp_err.h', 'esp_heap_caps.h', 'esp_memory_utils.h',
              'esp_private/esp_cache_private.h'):
@@ -119,6 +119,11 @@ bool board_sd_has_cd(void);
 static int64_t mock_us;
 bool device_power_batt_log_storage(bool available,uint32_t timeout_ms) {(void)available;assert(timeout_ms==2000);return true;}
 static int64_t esp_timer_get_time(void){return mock_us;}
+typedef int gpio_num_t;
+typedef enum {GPIO_MODE_DISABLE,GPIO_MODE_INPUT,GPIO_MODE_OUTPUT} gpio_mode_t;
+static esp_err_t gpio_reset_pin(gpio_num_t pin){(void)pin;return ESP_OK;}
+static esp_err_t gpio_set_direction(gpio_num_t pin,gpio_mode_t mode){(void)pin;(void)mode;return ESP_OK;}
+static esp_err_t gpio_set_level(gpio_num_t pin,int level){(void)pin;(void)level;return ESP_OK;}
 #include "../../components/board_support/board_sd.c"
 // 此测试验证拔卡生命周期；空间计数由 sd_probe_host_test 独立覆盖。
 // This fixture checks media lifecycle; allocation counting is covered by sd_probe_host_test.
