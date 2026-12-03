@@ -698,11 +698,16 @@ void board_clear_ioe_int(void) {
 }
 
 esp_err_t board_ioe_sleep(bool host_off) {
-    (void)host_off;
     if (!s_ioe_ok) return ESP_ERR_INVALID_STATE;
     // 浅睡期间 TCA 锁存保持：马达必须在睡前关断，否则会一直通电。
     // / The TCA latch holds through light sleep; the motor must be off before sleeping or it stays powered.
     s_p0_extra &= (uint8_t)~IOE_BIT(IO_MOTOR);
+    // 只有整机断电才断 P05（IO_CAM_SCR）：浅睡靠触摸与加速度中断唤醒，该轨喂谁尚未核实，
+    // 不在浅睡里冒险；断电后的唤醒是重启，board_ioe_wake 会自动把它恢复。
+    // Cut P05 only for a full power-down: light sleep wakes on touch and motion interrupts and
+    // this rail's load is unverified, so it is left alone there; a power-down wake is a reboot
+    // and board_ioe_wake restores the rail on its own.
+    if (host_off) s_p0_extra &= (uint8_t)~IOE_BIT(IO_CAM_SCR);
     s_pwrup = false;
     s_vcom_ctrl = false;
     s_wakeup = false;
@@ -722,6 +727,9 @@ esp_err_t board_ioe_wake(void) {
     if (!s_ioe_ok) return ESP_ERR_INVALID_STATE;
     esp_err_t err = ioe_write(6, P0_INPUT_MASK);
     if (err == ESP_OK) err = ioe_write(7, P1_INPUT_MASK);
+    // 恢复整机断电时断开的 P05 轨，再按缓存状态整端口写回。
+    // Restore the P05 rail cut for power-down, then write the whole port from the cached state.
+    s_p0_extra |= (uint8_t)IOE_BIT(IO_CAM_SCR);
     if (err == ESP_OK) err = p0_write();
     if (err == ESP_OK) {
         s_p1_out |= (uint8_t)(IOE_BIT(IO_TP_RST) | IOE_BIT(IO_BT_PA_PWR));

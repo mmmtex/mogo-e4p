@@ -707,6 +707,14 @@ esp_err_t app_enter_host_sleep(app_sleep_mode_t mode) {
     // 必须先断面板轨，再拉低 MODE，避免常开逻辑仍耗电。/ Drop panel rails before parking MODE on the always-on supply.
     pmu_selftest_prepare_powerdown();
     periph_suspend(true);
+    // EN 拉低前停卡：整机断电期间卡与 SDMMC 控制器不再以挂载态待机。停卡失败只记录，
+    // 不改睡眠流程；board_sd_park 自己保证失败时不留半拆除的会话。
+    // Park the card before EN drops so neither the card nor the SDMMC controller idles in a
+    // mounted state while the host is off. A failed park is logged and never blocks the sleep;
+    // board_sd_park itself guarantees no half-torn session on failure.
+    const esp_err_t sd_park = board_sd_park();
+    const bool sd_parked = sd_park == ESP_OK;
+    if (!sd_parked) ESP_LOGW(TAG, "sd park %s; card stays mounted", esp_err_to_name(sd_park));
     esp_err_t err = ESP_FAIL;
     const bool soft = mode != APP_SLEEP_OFF;
     const unsigned attempts = soft ? 3 : 1;
@@ -741,6 +749,9 @@ esp_err_t app_enter_host_sleep(app_sleep_mode_t mode) {
     // 失败不复位重试；恢复外设，交还锁屏/密码层，阅读恢复检查点仍由原入口处理。
     // Do not reset/retry on failure; restore peripherals to the lock/PIN caller, which retains checkpoint ownership.
     periph_resume();
+    // 先让 IOE（含 P05 轨）恢复，再重挂卡：卡重新上电后探测才有意义。
+    // Restore the IOE first (P05 rail included) and only then remount, so the card is powered again.
+    if (sd_parked) (void)board_sd_restore();
     cellular_service_resume_after_sleep();
     wifi_transfer_resume_after_sleep();
     (void)device_power_key_sampler_enable(key_sampling);

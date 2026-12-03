@@ -52,6 +52,17 @@ esp_err_t board_sd_format(void);
 /// 已挂载则卸载落盘。探测未完成返回 ESP_ERR_NOT_FINISHED。
 /// / Unmount if mounted so writes land. ESP_ERR_NOT_FINISHED while probing.
 esp_err_t board_sd_sync(void);
+/// 关机/深睡前停卡：先卸载落盘，再释放 SDMMC 主机并把卡侧引脚压低，压掉卡与控制器的
+/// 待机电流。调用前须关闭所有字体、阅读及上传句柄；任一环节失败保持原挂载，绝不留下
+/// 只拆除一半的会话。浅睡不使用本接口，唤醒重建链仍走原有流程。
+/// / Park before power-down: unmount so writes land, release the SDMMC host, then drive the
+/// card-side pins low to cut card and controller standby current. Close every font/reader/upload
+/// handle first; any failure keeps the existing mount instead of leaving a half-torn session.
+/// Light sleep does not use this entry and keeps its original wake chain.
+esp_err_t board_sd_park(void);
+/// 停卡失败后的恢复入口：放开引脚并重新探测挂载，语义同 board_sd_remount。
+/// / Recovery after a failed park: release the held pins and probe-mount again, same contract as board_sd_remount.
+esp_err_t board_sd_restore(void);
 
 #ifdef __cplusplus
 }

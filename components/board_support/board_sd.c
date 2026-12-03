@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -530,6 +531,57 @@ esp_err_t board_sd_remount(void) {
         publish_info(&info);
         return err;
     }
+    portENTER_CRITICAL(&state_lock);
+    memset(&cached_info, 0, sizeof(cached_info));
+    media_invalidated = false;
+    probe_state = 0;
+    cd_absent_reads = 0;
+    portEXIT_CRITICAL(&state_lock);
+    return board_sd_start_probe();
+}
+
+// 卡侧引脚压低/交还 SDMMC：停卡期间不再有卡通信，挂载时由 slot 配置重新接管。
+// Hold the card-side pins low while parked, or hand them back to SDMMC for the next mount.
+static void sd_pins_mode(bool release_for_host) {
+    const gpio_num_t pins[] = {SD_PIN_CLK, SD_PIN_CMD, SD_PIN_D0, SD_PIN_D1, SD_PIN_D2, SD_PIN_D3};
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); ++i) {
+        if (pins[i] == GPIO_NUM_NC) continue;
+        (void)gpio_reset_pin(pins[i]);
+        if (release_for_host) continue;
+        (void)gpio_set_direction(pins[i], GPIO_MODE_OUTPUT);
+        (void)gpio_set_level(pins[i], 0);
+    }
+}
+
+esp_err_t board_sd_park(void) {
+    if (!begin_operation()) return ESP_ERR_NOT_FINISHED;
+    esp_err_t err = ESP_OK;
+    if (card != NULL) err = close_card();
+    if (err == ESP_OK) {
+        // 卸载已回收 VFS 与卡对象；再显式释放主机，避免 SDMMC 时钟留在待机。
+        // Unmounting reclaims VFS and the card object; release the host explicitly so the
+        // SDMMC clock does not stay alive in standby.
+        (void)sdmmc_host_deinit();
+        sd_pins_mode(false);
+    }
+    portENTER_CRITICAL(&state_lock);
+    if (err == ESP_OK) {
+        // 停卡后不再做软检测：卡侧引脚已压低，此刻不允许任何卡通信。
+        // No soft detect after parking: the card pins are held low, so no card I/O may run.
+        memset(&cached_info, 0, sizeof(cached_info));
+        // 保持「在位但未挂载」，否则后续 get_info 会把停卡误判成新插入而自行改状态。
+        // Keep "present but unmounted"; otherwise a later get_info reads the park as a fresh
+        // insertion and rewrites the state on its own.
+        cached_info.present = true;
+        cached_info.error = ESP_ERR_INVALID_STATE;
+    }
+    probe_state = 2;
+    portEXIT_CRITICAL(&state_lock);
+    return err;
+}
+
+esp_err_t board_sd_restore(void) {
+    sd_pins_mode(true);
     portENTER_CRITICAL(&state_lock);
     memset(&cached_info, 0, sizeof(cached_info));
     media_invalidated = false;
