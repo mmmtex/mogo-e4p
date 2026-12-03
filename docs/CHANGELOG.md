@@ -26,6 +26,15 @@ User-visible changes by release; see [README](../README.md) for usage.
 - With it off, automatic time sync, weather refresh and update checks never raise Wi-Fi themselves and use only an already connected Wi-Fi or cellular bearer; their cadence is unchanged.
 - Manual paths are untouched: the quick switch, the transfer page, manual time sync and manual update checks behave as before.
 - No compiler or firmware toolchain locally, so host regressions and the build are verified by CI; nothing is verified on the device yet.
+## v1.1.3 本地深睡唤醒修复 / Local deep-sleep wake fix · 2026-12-03
+
+- 待机方式「主机深睡」的唤醒加固：上拉改走 RTC IOMUX（深睡里数字上拉失效），EXT1 改用 `esp_sleep_enable_ext1_wakeup_io()`，并在进睡前把与 IOE 共用 GPIO2 的加速度计 INT1 放回开漏空载。
+- 切换上拉后用 RTC pad 复核 INT# 为高才进睡；GPIO2 不是 RTC IO、上拉失败、RTC 侧仍为低或 EXT1 配不起来时，一律退回无期限锁屏浅睡。
+- 边界、回退与实机待测项见 [S31 耗电优化](development/guides/POWER.md)。
+
+- Wake hardening for the host deep-sleep standby style: the pull-up moves to the RTC IOMUX (a digital pull-up dies in deep sleep), EXT1 now uses `esp_sleep_enable_ext1_wakeup_io()`, and the accelerometer INT1 that shares GPIO2 with the expander is returned to open-drain idle before sleeping.
+- After the pull-up switch, INT# is re-read on the RTC pad and must be high before sleeping; a GPIO2 that is not an RTC IO, a failed pull-up, a still-low RTC pad or an EXT1 that cannot be armed all fall back to the untimed locked light sleep.
+- Boundaries, rollback and device tests still owed: [S31 power tuning](development/guides/POWER.md).
 
 ## v1.1.3 本地耗电优化（续）/ Local power tuning, continued · 2026-12-02
 

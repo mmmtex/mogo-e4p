@@ -72,6 +72,7 @@
 #include "ota_online.h"
 #include "time_service.h"
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #if defined(CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU)
@@ -695,6 +696,27 @@ app_wake_source_t app_lock_sleep_wait(EpdiyHighlevelState *hl, sc7a20h_handle_t 
     return light_sleep_wait_until(acc, 0, hl);
 }
 
+// 深睡交接失败：RTC 脚还原成数字输入，常开外设交还给调用方，由它退回无期限锁屏浅睡。
+// A failed deep-sleep handoff restores the RTC pad to a digital input and returns the always-on
+// peripherals so the caller keeps the untimed locked light sleep.
+static esp_err_t host_deep_sleep_fallback(bool key_sampling, esp_err_t err) {
+    const gpio_num_t int_gpio = (gpio_num_t)BOARD_IOE_INT_GPIO;
+    if (rtc_gpio_is_valid_gpio(int_gpio)) (void)rtc_gpio_deinit(int_gpio);
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << BOARD_IOE_INT_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+    periph_resume();
+    cellular_service_resume_after_sleep();
+    wifi_transfer_resume_after_sleep();
+    (void)device_power_key_sampler_enable(key_sampling);
+    return err;
+}
+
 // 主机真深睡：RTC 域保持供电，EXT1 盯 IOE 扩展器中断（GPIO2 低有效），短按电源键经 PMU
 // 拉低 INT# 即重启回检查点。成功不返回；EXT1 配不起来就返回错误，由调用方退回无期限锁屏浅睡，
 // 绝不进一个永远不会醒的深睡。
@@ -711,11 +733,19 @@ esp_err_t app_host_deep_sleep_enter(void) {
     // host_off=false：CW_INT 保持输入，按键才能经 PMU 拉低 INT# 唤醒；触摸/加速度计进最低功耗。
     // host_off=false: keep CW_INT as an input so a key press can pull INT# low through the PMU; park touch/accelerometer.
     periph_suspend(false);
-    // INT# 内部上拉并清锁存，然后确认它已经是高：按键还按着、或 9555 的 INT# 还没松开时进睡，
+    // 加速度计的 INT1 与 IOE 的 INT# 是同一根线（GPIO2）：它停用后仍留在推挽输出，按键拉低这
+    // 根线时会被它顶住。进睡前把它放回开漏空载，让 TCA 与上拉单独定义这根线。
+    // The accelerometer INT1 shares GPIO2 with the expander INT#: after parking it still drives
+    // push-pull and fights the key that pulls this line low. Return it to open-drain idle before
+    // sleeping so the expander and the pull-up own the line.
+    if (s_acc != NULL) (void)sc7a20h_int_route(s_acc, 0);
+    // 先用数字上拉等锁存松开，再切到 RTC IOMUX 复核：EXT1 盯的是 RTC pad，数字上拉在深睡里
+    // 不生效，所以只确认 RTC 侧为高才有意义。按键还按着、或 9555 的 INT# 还没松开时进睡，
     // EXT1 低电平条件一进门就成立 → 立刻醒 → 冷启动 → 再进睡，会变成反复重启。
-    // Pull INT# up, clear the latch and confirm it is high first: entering sleep while the key is
-    // still held or the latch has not released satisfies EXT1 on entry, so the host wakes,
-    // cold-boots, sleeps and reboots again in a loop.
+    // Let the latch release against a digital pull-up, then switch to the RTC IOMUX and verify
+    // there: EXT1 watches the RTC pad, and a digital pull-up dies with the digital IO MUX in deep
+    // sleep. Entering while the key is still held or the latch has not released satisfies EXT1 on
+    // entry, so the host wakes, cold-boots, sleeps and reboots again in a loop.
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << BOARD_IOE_INT_GPIO,
         .mode = GPIO_MODE_INPUT,
@@ -735,23 +765,40 @@ esp_err_t app_host_deep_sleep_enter(void) {
     }
     if (!int_high) {
         ESP_LOGW(TAG, "INT# still low before deep sleep; staying in light sleep");
-        periph_resume();
-        cellular_service_resume_after_sleep();
-        wifi_transfer_resume_after_sleep();
-        (void)device_power_key_sampler_enable(key_sampling);
-        return ESP_ERR_TIMEOUT;
+        return host_deep_sleep_fallback(key_sampling, ESP_ERR_TIMEOUT);
+    }
+    // 深睡里数字 IO MUX 掉电，上拉只有走在 RTC IOMUX 上才整夜有效（EXT1 使能后由 RTC_PERIPH
+    // 或 HOLD 保持该脚配置）。GPIO2 不落在 RTC IO 里就退回浅睡，绝不进一个醒不来的深睡。
+    // The digital IO MUX loses power in deep sleep, so only an RTC IOMUX pull-up survives the
+    // night (EXT1 keeps that pad configuration through RTC_PERIPH or HOLD). When GPIO2 is not an
+    // RTC IO, fall back instead of entering a deep sleep that can never wake.
+    const gpio_num_t int_gpio = (gpio_num_t)BOARD_IOE_INT_GPIO;
+    if (!esp_sleep_is_valid_wakeup_gpio(int_gpio) || rtc_gpio_init(int_gpio) != ESP_OK) {
+        ESP_LOGE(TAG, "GPIO%d unusable for deep-sleep wake; staying in light sleep", (int)int_gpio);
+        return host_deep_sleep_fallback(key_sampling, ESP_ERR_NOT_SUPPORTED);
+    }
+    (void)rtc_gpio_pulldown_dis(int_gpio);
+    if (rtc_gpio_pullup_en(int_gpio) != ESP_OK) {
+        ESP_LOGE(TAG, "GPIO%d RTC pull-up failed; staying in light sleep", (int)int_gpio);
+        return host_deep_sleep_fallback(key_sampling, ESP_ERR_NOT_SUPPORTED);
+    }
+    bool rtc_high = rtc_gpio_get_level(int_gpio) != 0;
+    for (unsigned i = 0; !rtc_high && i < APP_LOCK_DEEP_INT_SETTLE_POLLS; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        board_clear_ioe_int();
+        rtc_high = rtc_gpio_get_level(int_gpio) != 0;
+    }
+    if (!rtc_high) {
+        ESP_LOGW(TAG, "INT# still low on the RTC pad; staying in light sleep");
+        return host_deep_sleep_fallback(key_sampling, ESP_ERR_TIMEOUT);
     }
     // EXT1 低电平唤醒：短按电源键经 PMU 拉低 INT# 即唤醒。
     // EXT1 low-level wake: a short power-key press pulls INT# low through the PMU.
-    esp_err_t wake = esp_sleep_enable_ext1_wakeup(1ULL << BOARD_IOE_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
+    esp_err_t wake = esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_IOE_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
     if (wake != ESP_OK) {
         ESP_LOGE(TAG, "EXT1 wake on GPIO%d unavailable: %s; staying in light sleep",
                  (int)BOARD_IOE_INT_GPIO, esp_err_to_name(wake));
-        periph_resume();
-        cellular_service_resume_after_sleep();
-        wifi_transfer_resume_after_sleep();
-        (void)device_power_key_sampler_enable(key_sampling);
-        return wake;
+        return host_deep_sleep_fallback(key_sampling, wake);
     }
     // 唤醒后是完整冷启动：启动检查点恢复锁屏与阅读位置，密码由启动验证把关。
     // Wake is a full cold boot: the startup checkpoint restores the lock face and reading position, PIN-gated on boot.

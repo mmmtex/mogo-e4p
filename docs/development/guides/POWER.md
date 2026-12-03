@@ -185,3 +185,42 @@ remote no longer degenerates into continuous scanning from a 4 s retry plus a 10
   wake are not verified on hardware yet, so the saving is a code-reasoned direction.
 - Rollback: deleting the two calls in `app_enter_host_sleep()` returns to the previous behaviour; the
   `board_sd_park/restore` pair does not change the existing mount semantics on its own.
+## 9. 主机深睡唤醒源 / Host deep-sleep wake source
+
+- EXT1 唤醒源就是 IOE 中断 GPIO2（`CONFIG_BOARD_IOE_INT_GPIO`），而加速度计 INT1 也接在同一根
+  线与上（`BOARD_ACCEL_INT1` 同为 GPIO2），所以进睡前必须让这根线只由 TCA9555 的开漏输出与上拉
+  决定，否则收到的低电平说不清是谁拉的。
+- 深睡里数字 IO MUX 掉电，数字侧上拉整夜不生效；上拉改走 RTC IOMUX
+  （`rtc_gpio_init` / `rtc_gpio_pulldown_dis` / `rtc_gpio_pullup_en`），EXT1 使能后由
+  `RTC_PERIPH` 或 HOLD 保持该脚配置。切换之后必须用 `rtc_gpio_get_level()` 复核为高才继续。
+- EXT1 改用 `esp_sleep_enable_ext1_wakeup_io()`；`esp_sleep_enable_ext1_wakeup()` 自 IDF v6.0
+  起标记弃用。单脚掩码下 `ALL_LOW` 与 `ANY_LOW` 等价。
+- `periph_suspend()` 已把加速度计 power down，但它停在推挽输出（`CTRL6=0x00`）；进睡前再调用
+  `sc7a20h_int_route(acc, 0)` 把它放回开漏空载（`CTRL6=0x03`），按键拉低这根线时不会与它顶牛。
+- 任何一步失败（GPIO2 不是 RTC IO、RTC 上拉失败、RTC pad 仍为低、EXT1 配不起来）都走
+  `host_deep_sleep_fallback()`：还原 RTC 脚、恢复常开外设，交给调用方退回无期限锁屏浅睡，
+  绝不进一个醒不来的深睡。
+- 回退：把上拉换回 `gpio_config(pull_up_en)`、EXT1 换回 `esp_sleep_enable_ext1_wakeup()`，
+  并删掉 `sc7a20h_int_route()` 那一行即可；其余不变。
+- 仍未实测：深睡实测电流、短按唤醒成功率、「按住不放」与「连按两下」的时序。
+
+- EXT1 watches the expander interrupt GPIO2 (`CONFIG_BOARD_IOE_INT_GPIO`), which is also where the
+  accelerometer INT1 lands (`BOARD_ACCEL_INT1` is the same GPIO2), so before sleeping the line must be
+  owned by the expander's open-drain output and the pull-up alone.
+- The digital IO MUX loses power in deep sleep, so a digital pull-up does not survive the night; the
+  pull-up moves to the RTC IOMUX (`rtc_gpio_init` / `rtc_gpio_pulldown_dis` / `rtc_gpio_pullup_en`),
+  and arming EXT1 keeps that pad configuration through `RTC_PERIPH` or HOLD. After the switch the level
+  must be re-read with `rtc_gpio_get_level()` and be high before going on.
+- EXT1 now uses `esp_sleep_enable_ext1_wakeup_io()`; `esp_sleep_enable_ext1_wakeup()` is marked
+  deprecated from IDF v6.0. With a one-pin mask `ALL_LOW` and `ANY_LOW` are equivalent.
+- `periph_suspend()` already powers the accelerometer down, but it is left in push-pull
+  (`CTRL6=0x00`); `sc7a20h_int_route(acc, 0)` returns it to open-drain idle (`CTRL6=0x03`) so a key
+  pulling the line low does not fight it.
+- Any failure (GPIO2 is not an RTC IO, the RTC pull-up fails, the RTC pad stays low, EXT1 cannot be
+  armed) goes through `host_deep_sleep_fallback()`: restore the RTC pad and the always-on peripherals,
+  and let the caller keep the untimed locked light sleep instead of entering a deep sleep that can
+  never wake.
+- Rollback: put the pull-up back on `gpio_config(pull_up_en)`, switch EXT1 back to
+  `esp_sleep_enable_ext1_wakeup()` and drop the `sc7a20h_int_route()` call.
+- Still unmeasured: deep-sleep current, short-press wake success rate, and the timing of a held press
+  versus two quick presses.
